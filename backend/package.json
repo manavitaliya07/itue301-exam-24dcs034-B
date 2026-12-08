@@ -5,8 +5,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js",
-    "seed": "node scripts/seed.js"
+    "dev": "node scripts/dev.js",
+    "seed": "node scripts/seed.js",
+    "test": "node --test"
   },
   "keywords": [],
   "author": "",
