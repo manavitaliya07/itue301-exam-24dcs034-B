@@ -1,4 +1,5 @@
 const mongoose = require('mongoose')
+const { invalidateDoctorsCache } = require('../config/cache')
 
 const doctorSchema = new mongoose.Schema(
   {
@@ -27,5 +28,11 @@ const doctorSchema = new mongoose.Schema(
     timestamps: true,
   },
 )
+
+doctorSchema.post('save', invalidateDoctorsCache)
+doctorSchema.post('updateOne', invalidateDoctorsCache)
+doctorSchema.post('updateMany', invalidateDoctorsCache)
+doctorSchema.post('findOneAndUpdate', invalidateDoctorsCache)
+doctorSchema.post('replaceOne', invalidateDoctorsCache)
 
 module.exports = mongoose.model('Doctor', doctorSchema, 'Doctor')

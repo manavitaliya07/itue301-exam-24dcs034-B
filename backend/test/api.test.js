@@ -5,6 +5,12 @@ const test = require('node:test')
 const mongoose = require('mongoose')
 const bcrypt = require('bcrypt')
 const jwt = require('jsonwebtoken')
+const { cache, DOCTORS_CACHE_KEY } = require('../config/cache')
+const {
+  APPOINTMENT_BOOKED_EVENT,
+  MediSlotEventEmitter,
+  appointmentEvents,
+} = require('../events/appointmentEvents')
 
 const databaseName = `medislot_commit3_test_${crypto.randomBytes(8).toString('hex')}`
 process.env.MONGO_URI = `mongodb://127.0.0.1:27017/${databaseName}`
@@ -28,6 +34,7 @@ const request = async (baseUrl, path, { method = 'GET', token, body } = {}) => {
 
   return {
     status: response.status,
+    cacheStatus: response.headers.get('x-cache'),
     body: await response.json(),
   }
 }
@@ -39,8 +46,27 @@ const futureDate = (daysAhead) => {
   return date.toISOString().slice(0, 10)
 }
 
+test('appointment event emitter handles synchronous listener errors', () => {
+  const emitter = new MediSlotEventEmitter()
+  const originalConsoleError = console.error
+  emitter.on(APPOINTMENT_BOOKED_EVENT, () => {
+    throw new Error('test listener failure')
+  })
+
+  console.error = () => {}
+  try {
+    assert.equal(emitter.emitAppointmentBooked({ appointmentNo: 'MS123' }), false)
+  } finally {
+    console.error = originalConsoleError
+  }
+})
+
 test('REST endpoints enforce authentication, ownership, and appointment workflows', async () => {
   let server
+  const appointmentBookedEvents = []
+  const captureAppointmentBooked = (appointment) => appointmentBookedEvents.push(appointment)
+  cache.flushAll()
+  appointmentEvents.on(APPOINTMENT_BOOKED_EVENT, captureAppointmentBooked)
 
   try {
     server = await startServer()
@@ -188,7 +214,14 @@ test('REST endpoints enforce authentication, ownership, and appointment workflow
 
     const doctorsResponse = await request(baseUrl, '/doctors')
     assert.equal(doctorsResponse.status, 200)
+    assert.equal(doctorsResponse.cacheStatus, 'MISS')
     assert.equal(doctorsResponse.body.doctors.length, 3)
+    const cacheExpiry = cache.getTtl(DOCTORS_CACHE_KEY)
+    assert.ok(cacheExpiry > Date.now())
+    assert.ok(cacheExpiry <= Date.now() + 60000)
+    const cachedDoctorsResponse = await request(baseUrl, '/doctors')
+    assert.equal(cachedDoctorsResponse.status, 200)
+    assert.equal(cachedDoctorsResponse.cacheStatus, 'HIT')
     assert.deepEqual(
       Object.keys(doctorsResponse.body.doctors[0]).sort(),
       ['_id', 'consultationFee', 'isAvailable', 'name', 'specialization'].sort(),
@@ -220,6 +253,14 @@ test('REST endpoints enforce authentication, ownership, and appointment workflow
     })
     assert.equal(unavailableUpdate.status, 200)
     assert.equal(unavailableUpdate.body.doctor.isAvailable, false)
+    const doctorsAfterAvailabilityUpdate = await request(baseUrl, '/doctors')
+    assert.equal(doctorsAfterAvailabilityUpdate.cacheStatus, 'MISS')
+    assert.equal(
+      doctorsAfterAvailabilityUpdate.body.doctors
+        .find((doctor) => doctor._id === availableDoctor._id.toString()).isAvailable,
+      false,
+    )
+    assert.equal((await request(baseUrl, '/doctors')).cacheStatus, 'HIT')
 
     const unavailableBooking = await request(baseUrl, '/appointments', {
       method: 'POST',
@@ -237,6 +278,7 @@ test('REST endpoints enforce authentication, ownership, and appointment workflow
       token: doctorToken,
     })
     assert.equal(availableUpdate.body.doctor.isAvailable, true)
+    assert.equal((await request(baseUrl, '/doctors')).cacheStatus, 'MISS')
 
     const invalidAppointment = await request(baseUrl, '/appointments', {
       method: 'POST',
@@ -284,6 +326,7 @@ test('REST endpoints enforce authentication, ownership, and appointment workflow
     assert.equal(unavailableDoctorBooking.status, 400)
 
     const appointmentDate = futureDate(2)
+    const bookingStartedAt = Date.now()
     const inPersonBooking = await request(baseUrl, '/appointments', {
       method: 'POST',
       token: ownerToken,
@@ -295,10 +338,17 @@ test('REST endpoints enforce authentication, ownership, and appointment workflow
         fee: 1,
       },
     })
+    assert.ok(Date.now() - bookingStartedAt < 2000, 'booking should not wait for the SMS reminder')
     assert.equal(inPersonBooking.status, 201)
     assert.match(inPersonBooking.body.appointmentNo, /^MS\d{13,}\d{6}$/)
     assert.equal(inPersonBooking.body.appointment.fee, 600)
     assert.equal(inPersonBooking.body.appointment.date, `${appointmentDate}T00:00:00.000Z`)
+    assert.deepEqual(appointmentBookedEvents[0], {
+      appointmentNo: inPersonBooking.body.appointmentNo,
+      doctorName: 'Dr. Available',
+      date: appointmentDate,
+      timeSlot: '09:00',
+    })
     const appointmentId = inPersonBooking.body.appointment._id
 
     const duplicateBooking = await request(baseUrl, '/appointments', {
@@ -411,6 +461,19 @@ test('REST endpoints enforce authentication, ownership, and appointment workflow
     )
     assert.equal(backwardsStatus.status, 400)
 
+    await Doctor.findByIdAndUpdate(
+      availableDoctor._id,
+      { specialization: 'Updated Cardiology' },
+      { returnDocument: 'after', runValidators: true },
+    )
+    const doctorsAfterDetailsUpdate = await request(baseUrl, '/doctors')
+    assert.equal(doctorsAfterDetailsUpdate.cacheStatus, 'MISS')
+    assert.equal(
+      doctorsAfterDetailsUpdate.body.doctors
+        .find((doctor) => doctor._id === availableDoctor._id.toString()).specialization,
+      'Updated Cardiology',
+    )
+
     const patientStatusUpdate = await request(
       baseUrl,
       `/appointments/${replacementBooking.body.appointment._id}/status`,
@@ -421,6 +484,8 @@ test('REST endpoints enforce authentication, ownership, and appointment workflow
     const missingRoute = await request(baseUrl, '/unknown')
     assert.equal(missingRoute.status, 404)
   } finally {
+    appointmentEvents.off(APPOINTMENT_BOOKED_EVENT, captureAppointmentBooked)
+    cache.flushAll()
     if (server) {
       await new Promise((resolve) => server.close(resolve))
     }

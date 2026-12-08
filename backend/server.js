@@ -10,6 +10,7 @@ const models = [
 ]
 const requestLogger = require('./middleware/requestLogger')
 const errorHandler = require('./middleware/errorHandler')
+require('./listeners/appointmentBookedListener')
 const authRoutes = require('./routes/authRoutes')
 const doctorRoutes = require('./routes/doctorRoutes')
 const appointmentRoutes = require('./routes/appointmentRoutes')

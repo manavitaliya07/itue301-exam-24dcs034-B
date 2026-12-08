@@ -2,6 +2,7 @@ const crypto = require('node:crypto')
 const Appointment = require('../models/Appointment')
 const Doctor = require('../models/Doctor')
 const User = require('../models/User')
+const { appointmentEvents } = require('../events/appointmentEvents')
 const createHttpError = require('../utils/httpError')
 
 const createAppointment = async (req, res) => {
@@ -36,6 +37,13 @@ const createAppointment = async (req, res) => {
     timeSlot,
     visitType,
     fee,
+  })
+
+  appointmentEvents.emitAppointmentBooked({
+    appointmentNo: appointment.appointmentNo,
+    doctorName: doctor.name,
+    date: appointment.date.toISOString().slice(0, 10),
+    timeSlot: appointment.timeSlot,
   })
 
   return res.status(201).json({
