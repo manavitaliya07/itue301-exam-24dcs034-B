@@ -13,11 +13,12 @@ Initial project scaffold for the ITUE301 AWDF practical examination (Set B).
 ## Prerequisites
 
 - Node.js and npm
-- MongoDB (needed when database features are added)
+- MongoDB running locally or a MongoDB URI you can access
 
 ## Setup and run
 
-Open two terminals from the `MediSlot` directory.
+Open two terminals from the `MediSlot` directory. Start MongoDB before starting
+the backend.
 
 ### Frontend
 
@@ -38,8 +39,21 @@ npm install
 npm start
 ```
 
-The API listens on the configured `PORT` (5000 by default). Check
-`http://localhost:5000/api/v1/health` for the health response.
+Set `MONGO_URI` in `backend/.env` to your MongoDB connection string. The backend
+connects to MongoDB before listening on the configured `PORT` (5000 by default).
+Check `http://localhost:5000/api/v1/health` for the health response.
+
+### Seed sample doctors
+
+With MongoDB running and `backend/.env` configured:
+
+```powershell
+cd backend
+npm run seed
+```
+
+The seed command safely reuses doctors with matching names and inserts only
+missing sample records. One sample doctor is marked unavailable.
 
 The frontend and backend run independently. Do not commit the generated `.env`
 file; the root `.gitignore` excludes it.
