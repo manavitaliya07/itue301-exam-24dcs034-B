@@ -1,6 +1,7 @@
 const crypto = require('node:crypto')
 const Appointment = require('../models/Appointment')
 const Doctor = require('../models/Doctor')
+const User = require('../models/User')
 const createHttpError = require('../utils/httpError')
 
 const createAppointment = async (req, res) => {
@@ -52,6 +53,24 @@ const listMyAppointments = async (req, res) => {
   return res.status(200).json({ success: true, appointments })
 }
 
+const listDoctorAppointments = async (req, res) => {
+  const user = await User.findById(req.user.id).select('doctorId')
+
+  if (!user || !user.doctorId) {
+    throw createHttpError(403, 'Your account is not linked to a doctor profile.')
+  }
+
+  const appointments = await Appointment.find({
+    doctorId: user.doctorId,
+    status: { $ne: 'cancelled' },
+  })
+    .sort({ date: 1, timeSlot: 1 })
+    .populate('doctorId', 'name specialization')
+    .populate('patientId', 'name phone')
+
+  return res.status(200).json({ success: true, appointments })
+}
+
 const cancelAppointment = async (req, res) => {
   const appointment = await Appointment.findById(req.params.id)
 
@@ -88,6 +107,11 @@ const updateAppointmentStatus = async (req, res) => {
     throw createHttpError(404, 'Appointment not found.')
   }
 
+  const user = await User.findById(req.user.id).select('doctorId')
+  if (!user || !user.doctorId || user.doctorId.toString() !== appointment.doctorId.toString()) {
+    throw createHttpError(403, 'You can only update appointments for your doctor profile.')
+  }
+
   if (nextStatusByCurrentStatus[appointment.status] !== req.body?.status) {
     throw createHttpError(400, 'Appointment status must move forward one step at a time.')
   }
@@ -101,6 +125,7 @@ const updateAppointmentStatus = async (req, res) => {
 module.exports = {
   createAppointment,
   listMyAppointments,
+  listDoctorAppointments,
   cancelAppointment,
   updateAppointmentStatus,
 }

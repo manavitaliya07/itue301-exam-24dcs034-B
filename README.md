@@ -75,8 +75,9 @@ protected routes require `Authorization: Bearer <token>`.
 | `PATCH` | `/api/v1/doctors/:id` | Doctor role |
 | `POST` | `/api/v1/appointments` | Patient role |
 | `GET` | `/api/v1/appointments/my` | Patient role |
+| `GET` | `/api/v1/appointments/doctor` | Doctor role linked to a Doctor profile |
 | `PATCH` | `/api/v1/appointments/:id/cancel` | Authenticated appointment owner |
-| `PATCH` | `/api/v1/appointments/:id/status` | Doctor role |
+| `PATCH` | `/api/v1/appointments/:id/status` | Doctor role linked to the appointment's Doctor profile |
 
 Successful registration and appointment creation return `201`. Login, reads,
 updates, and cancellations return `200`. Invalid input returns `400`, missing or
@@ -96,10 +97,10 @@ unexpected server errors return `500`.
    Submit `doctorId`, a future `date` in `YYYY-MM-DD` format, a valid `timeSlot`,
    and optionally `visitType` (`in-person` or `video`). A supplied `fee` is
    ignored; the API calculates it.
-6. To test doctor-only endpoints, use a doctor account whose `doctor` role was
-   provisioned through a trusted database/admin process, then log in to get
-   `doctorToken`. Public registration intentionally cannot create doctor or
-   admin accounts.
+6. To test doctor-only endpoints, use a doctor account provisioned through a
+   trusted database/admin process with `role: "doctor"` and a `doctorId`
+   reference to its Doctor profile, then log in to get `doctorToken`. Public
+   registration intentionally cannot create doctor or admin accounts.
 7. Test conflict responses by booking the same doctor, date, and time twice;
    the second active booking returns `409`. Cancel the first booking, then
    repeat to confirm a cancelled slot can be booked again.

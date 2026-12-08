@@ -4,6 +4,7 @@ dist/
 **/dist/
 coverage/
 .vite/
+.tsupgrader/
 *.log
 npm-debug.log*
 yarn-debug.log*

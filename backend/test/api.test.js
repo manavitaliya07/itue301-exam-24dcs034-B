@@ -39,7 +39,7 @@ const futureDate = (daysAhead) => {
   return date.toISOString().slice(0, 10)
 }
 
-test('all eight REST endpoints enforce the expected behavior', async () => {
+test('REST endpoints enforce authentication, ownership, and appointment workflows', async () => {
   let server
 
   try {
@@ -115,20 +115,6 @@ test('all eight REST endpoints enforce the expected behavior', async () => {
     })
     assert.equal(otherLogin.status, 200)
 
-    const doctorPassword = crypto.randomBytes(18).toString('hex')
-    const doctorUser = await User.create({
-      name: 'Test Doctor Account',
-      email: 'doctor@example.test',
-      password: await bcrypt.hash(doctorPassword, 10),
-      phone: '1112223333',
-      role: 'doctor',
-    })
-    const doctorToken = jwt.sign(
-      { id: doctorUser._id.toString(), role: 'doctor' },
-      process.env.JWT_SECRET,
-      { expiresIn: '1h' },
-    )
-
     const [availableDoctor, unavailableDoctor] = await Doctor.create([
       {
         name: 'Dr. Available',
@@ -149,6 +135,56 @@ test('all eight REST endpoints enforce the expected behavior', async () => {
         isAvailable: true,
       },
     ])
+
+    const doctorPassword = crypto.randomBytes(18).toString('hex')
+    await User.create({
+      name: 'Test Doctor Account',
+      email: 'doctor@example.test',
+      password: await bcrypt.hash(doctorPassword, 10),
+      phone: '1112223333',
+      role: 'doctor',
+      doctorId: availableDoctor._id,
+    })
+    const doctorLogin = await request(baseUrl, '/auth/login', {
+      method: 'POST',
+      body: { email: 'doctor@example.test', password: doctorPassword },
+    })
+    assert.equal(doctorLogin.status, 200)
+    assert.equal(doctorLogin.body.user.doctorId, availableDoctor._id.toString())
+    const doctorToken = doctorLogin.body.token
+
+    const unlinkedDoctorPassword = crypto.randomBytes(18).toString('hex')
+    const unlinkedDoctor = await User.create({
+      name: 'Unlinked Doctor Account',
+      email: 'unlinked-doctor@example.test',
+      password: await bcrypt.hash(unlinkedDoctorPassword, 10),
+      phone: '2223334444',
+      role: 'doctor',
+    })
+    const unlinkedDoctorToken = jwt.sign(
+      { id: unlinkedDoctor._id.toString(), role: 'doctor' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' },
+    )
+    const unlinkedAppointments = await request(baseUrl, '/appointments/doctor', {
+      token: unlinkedDoctorToken,
+    })
+    assert.equal(unlinkedAppointments.status, 403)
+
+    const anotherDoctorPassword = crypto.randomBytes(18).toString('hex')
+    const anotherDoctorUser = await User.create({
+      name: 'Another Doctor Account',
+      email: 'another-doctor@example.test',
+      password: await bcrypt.hash(anotherDoctorPassword, 10),
+      phone: '3334445555',
+      role: 'doctor',
+      doctorId: unavailableDoctor._id,
+    })
+    const anotherDoctorToken = jwt.sign(
+      { id: anotherDoctorUser._id.toString(), role: 'doctor' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' },
+    )
 
     const doctorsResponse = await request(baseUrl, '/doctors')
     assert.equal(doctorsResponse.status, 200)
@@ -295,6 +331,17 @@ test('all eight REST endpoints enforce the expected behavior', async () => {
     assert.equal(appointmentsList.body.appointments.length, 2)
     assert.equal(appointmentsList.body.appointments[0].doctorId.name, 'Dr. Available')
     assert.equal(appointmentsList.body.appointments[0].doctorId.specialization, 'Cardiology')
+    const doctorAppointments = await request(baseUrl, '/appointments/doctor', {
+      token: doctorToken,
+    })
+    assert.equal(doctorAppointments.status, 200)
+    assert.equal(doctorAppointments.body.appointments.length, 2)
+    assert.equal(doctorAppointments.body.appointments[0].patientId.name, 'Test Patient')
+    const anotherDoctorsAppointments = await request(baseUrl, '/appointments/doctor', {
+      token: anotherDoctorToken,
+    })
+    assert.equal(anotherDoctorsAppointments.status, 200)
+    assert.equal(anotherDoctorsAppointments.body.appointments.length, 0)
     const otherPatientAppointments = await request(baseUrl, '/appointments/my', {
       token: otherLogin.body.token,
     })
@@ -340,6 +387,12 @@ test('all eight REST endpoints enforce the expected behavior', async () => {
       { method: 'PATCH', token: doctorToken, body: { status: 'completed' } },
     )
     assert.equal(skippedStatus.status, 400)
+    const anotherDoctorStatusUpdate = await request(
+      baseUrl,
+      `/appointments/${videoAppointmentId}/status`,
+      { method: 'PATCH', token: anotherDoctorToken, body: { status: 'checked-in' } },
+    )
+    assert.equal(anotherDoctorStatusUpdate.status, 403)
 
     for (const status of ['checked-in', 'in-consultation', 'completed']) {
       const progression = await request(

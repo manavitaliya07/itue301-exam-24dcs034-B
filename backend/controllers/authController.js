@@ -9,6 +9,7 @@ const getUserDetails = (user) => ({
   email: user.email,
   phone: user.phone,
   role: user.role,
+  ...(user.doctorId ? { doctorId: user.doctorId } : {}),
 })
 
 const register = async (req, res) => {
